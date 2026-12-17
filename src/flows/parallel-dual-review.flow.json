@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "parallel-dual-review",
+  "name": "Parallel Dual Review (Antigravity + Claude → Codex Synthesis)",
+  "description": "Two read-only reviewers inspect the workspace in parallel and Codex synthesizes a unified verdict.",
+  "defaults": {
+    "timeoutSeconds": 0,
+    "globalPromptBudgetChars": 24000
+  },
+  "nodes": [
+    {
+      "id": "review_agy",
+      "adapter": "antigravity",
+      "label": "Antigravity Reviewer",
+      "role": "review",
+      "access": "read-only",
+      "model": "",
+      "position": { "x": 80, "y": 60 },
+      "promptTemplate": "Perform a read-only architecture and bug review in {{project_path}} for:\n\n{{input}}\n\nDo not modify any files. List concrete findings with file paths."
+    },
+    {
+      "id": "review_claude",
+      "adapter": "claude-code",
+      "label": "Claude Reviewer",
+      "role": "review",
+      "access": "read-only",
+      "model": "",
+      "position": { "x": 80, "y": 240 },
+      "promptTemplate": "Perform a read-only security and edge-case review in {{project_path}} for:\n\n{{input}}\n\nDo not modify any files. List concrete findings with file paths."
+    },
+    {
+      "id": "synthesize",
+      "adapter": "codex",
+      "label": "Codex Synthesizer",
+      "role": "audit",
+      "access": "read-only",
+      "model": "",
+      "joinPolicy": "all_settled",
+      "position": { "x": 450, "y": 150 },
+      "promptTemplate": "Synthesize both independent reviews for {{project_path}} into a single prioritized action list (P0/P1/P2). Deduplicate overlaps and highlight disagreements.\n\nAntigravity Review:\n{{nodes.review_agy.output}}\n\nClaude Review:\n{{nodes.review_claude.output}}"
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "review_agy", "target": "synthesize" },
+    { "id": "e2", "source": "review_claude", "target": "synthesize" }
+  ]
+}
