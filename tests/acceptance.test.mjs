@@ -497,4 +497,87 @@ describe("Codex v1 10-Point Acceptance Suite", () => {
     assert.equal(st.status, "SUCCEEDED");
     assert.ok(st.nodes.u.outputPreview.includes("Dự án Test 2026 (v1 & final)"));
   });
+
+  test("11. Conversation wiring: reuseSessionFrom passes upstream sessionId to matching downstream adapter and rejects invalid refs", async () => {
+    const ws = path.join(tmpRoot, "ws-session-reuse");
+    fs.mkdirSync(ws, { recursive: true });
+
+    const seenSessions = [];
+    const sessAdapter = makeMockAdapter("same-cli", {
+      behavior: (ctx, emit) => {
+        seenSessions.push({ nodeId: ctx.nodeId, receivedSessionId: ctx.sessionId });
+        const sid = ctx.sessionId || "conv-upstream-12345678";
+        emit({ type: "init", sessionId: sid, cwd: ctx.projectPath });
+        return {
+          result: Promise.resolve({
+            status: "SUCCESS",
+            exitCode: 0,
+            output: `ran ${ctx.nodeId} in ${sid}`,
+            sessionId: sid,
+          }),
+          cancel: async () => ({ confirmed: true }),
+        };
+      },
+    });
+    const otherAdapter = makeMockAdapter("other-cli", {
+      behavior: (ctx) => ({
+        result: Promise.resolve({
+          status: "SUCCESS",
+          exitCode: 0,
+          output: `other ${ctx.nodeId}`,
+          sessionId: "conv-other-99999999",
+        }),
+        cancel: async () => ({ confirmed: true }),
+      }),
+    });
+
+    const adapters = new Map([
+      ["same-cli", sessAdapter],
+      ["other-cli", otherAdapter],
+    ]);
+
+    // Invalid reuseSessionFrom (different adapter) must fail DAG validation
+    const invalidFlow = {
+      schemaVersion: 1,
+      id: "bad-reuse",
+      nodes: [
+        { id: "a", adapter: "same-cli", access: "read-only", promptTemplate: "{{input}}" },
+        { id: "b", adapter: "other-cli", access: "read-only", reuseSessionFrom: "a", promptTemplate: "{{prev.output}}" },
+      ],
+      edges: [{ id: "e1", source: "a", target: "b" }],
+    };
+    const badVal = validateFlow(invalidFlow, adapters);
+    assert.equal(badVal.valid, false);
+    assert.match(badVal.errors.join("\n"), /adapters must match/i);
+
+    // Valid reuseSessionFrom across intermediate node with different adapter
+    const validFlow = {
+      schemaVersion: 1,
+      id: "good-reuse",
+      nodes: [
+        { id: "spec", adapter: "same-cli", access: "read-only", promptTemplate: "{{input}}" },
+        { id: "build", adapter: "other-cli", access: "read-only", promptTemplate: "{{prev.output}}" },
+        {
+          id: "audit",
+          adapter: "same-cli",
+          access: "read-only",
+          reuseSessionFrom: "spec",
+          promptTemplate: "{{nodes.spec.output}} / {{nodes.build.output}}",
+        },
+      ],
+      edges: [
+        { id: "e1", source: "spec", target: "build" },
+        { id: "e2", source: "build", target: "audit" },
+      ],
+    };
+    const sup = new RunSupervisor({ adapters });
+    const st = await sup.dispatchRun({ flow: validFlow, projectPath: ws, input: "wire test", wait: true });
+    assert.equal(st.status, "SUCCEEDED");
+    assert.equal(st.nodes.spec.sessionId, "conv-upstream-12345678");
+    assert.equal(st.nodes.spec.sessionSource, "new");
+    assert.equal(st.nodes.audit.sessionId, "conv-upstream-12345678");
+    assert.equal(st.nodes.audit.sessionSource, "reused:spec");
+    assert.equal(seenSessions[0].receivedSessionId, null);
+    assert.equal(seenSessions[1].receivedSessionId, "conv-upstream-12345678");
+  });
 });

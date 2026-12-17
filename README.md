@@ -42,8 +42,10 @@ node bin/cli.mjs run codex-antigravity-audit \
 
 ---
 
-## Extending Local Agent Flow
+## Extending & Using Local Agent Flow
 
+- **AI Agent Guide (Codex / Antigravity / Claude Code setup & rules):** see [docs/agent-guide.md](./docs/agent-guide.md)
+- **Conversation Wiring (how conversations/threads connect across nodes & callbacks):** see [docs/conversation-wiring.md](./docs/conversation-wiring.md)
 - **Add a new AI CLI agent (15-line JSON or JS module):** see [docs/creating-adapters.md](./docs/creating-adapters.md)
 - **Write or share custom `.flow.json` DAGs:** see [docs/flow-schema.md](./docs/flow-schema.md)
 - **Hands-free permissions setup (Codex / Antigravity / Claude):** see [docs/permissions.md](./docs/permissions.md)

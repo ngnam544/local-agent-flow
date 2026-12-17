@@ -39,6 +39,19 @@ export default function AgentNode({ data, selected }) {
             {data.effectiveModel || data.model || data.preset}
           </span>
         )}
+        {data.liveSessionId ? (
+          <span className="tag tag-model" title={`Conversation: ${data.liveSessionId}`}>
+            🧵 {String(data.liveSessionId).slice(0, 8)}
+          </span>
+        ) : data.sessionId ? (
+          <span className="tag tag-model" title={`Pinned conversation: ${data.sessionId}`}>
+            📌 {String(data.sessionId).slice(0, 8)}
+          </span>
+        ) : data.reuseSessionFrom ? (
+          <span className="tag tag-model" title={`Reuses conversation from node: ${data.reuseSessionFrom}`}>
+            🔗 {data.reuseSessionFrom}
+          </span>
+        ) : null}
       </div>
       {data.liveActivity && (
         <div className="node-live">

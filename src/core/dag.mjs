@@ -157,8 +157,25 @@ export function validateFlow(flow, adaptersById = null) {
         for (const grand of ancestors.get(p) || []) anc.add(grand);
       }
       ancestors.set(id, anc);
-      const tmplErrors = validateNodeTemplates(nodeMap.get(id), parents.get(id), anc);
+      const nodeDef = nodeMap.get(id);
+      const tmplErrors = validateNodeTemplates(nodeDef, parents.get(id), anc);
       errors.push(...tmplErrors);
+
+      if (nodeDef.reuseSessionFrom) {
+        const refId = String(nodeDef.reuseSessionFrom).trim();
+        if (!anc.has(refId)) {
+          errors.push(
+            `Node "${id}" reuseSessionFrom "${refId}" must reference an upstream ancestor node.`
+          );
+        } else {
+          const refNode = nodeMap.get(refId);
+          if (refNode && refNode.adapter !== nodeDef.adapter) {
+            errors.push(
+              `Node "${id}" (${nodeDef.adapter}) cannot reuseSessionFrom "${refId}" (${refNode.adapter}): adapters must match.`
+            );
+          }
+        }
+      }
     }
 
     // Pre-flight parallel write-conflict guard inside same wave

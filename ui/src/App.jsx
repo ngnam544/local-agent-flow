@@ -131,6 +131,8 @@ export default function App() {
           lang,
           liveStatus: liveNode?.status || null,
           liveActivity: liveNode?.currentActivity || null,
+          liveSessionId: liveNode?.sessionId || null,
+          liveSessionSource: liveNode?.sessionSource || null,
           effectiveModel: liveNode?.effectiveModel || null,
           liveSeconds,
         },
@@ -282,6 +284,8 @@ export default function App() {
         role: n.data.role || "",
         access: n.data.access === "write" ? "write" : "read-only",
         model: n.data.model || "",
+        sessionId: n.data.sessionId || undefined,
+        reuseSessionFrom: n.data.reuseSessionFrom || undefined,
         preset: n.data.preset || undefined,
         joinPolicy: n.data.joinPolicy || "all_success",
         position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
@@ -554,6 +558,15 @@ export default function App() {
                 <span style={{ color: "var(--muted)", fontSize: 12 }}>
                   {activeRun.status} · {activeRun.flowName}
                 </span>
+                {activeRun.origin && (
+                  <span className="tag tag-model" title={activeRun.origin.threadId || activeRun.origin.host}>
+                    {t.originLabel}: {activeRun.origin.host}
+                    {activeRun.origin.threadId ? ` · 🧵 ${String(activeRun.origin.threadId).slice(0, 8)}` : ""}
+                    {activeRun.callback?.state && activeRun.callback.state !== "pending"
+                      ? ` → ${activeRun.callback.state}`
+                      : ""}
+                  </span>
+                )}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 {isRunActive && (
@@ -644,6 +657,34 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
+                      <label>{t.reuseSession}</label>
+                      <select
+                        value={selectedNode.data.reuseSessionFrom || ""}
+                        onChange={(e) => updateSelectedNodeField("reuseSessionFrom", e.target.value)}
+                      >
+                        <option value="">{t.newChat}</option>
+                        {nodes
+                          .filter(
+                            (other) =>
+                              other.id !== selectedNode.id &&
+                              other.data.adapter === selectedNode.data.adapter
+                          )
+                          .map((other) => (
+                            <option key={other.id} value={other.id}>
+                              🔗 {other.data.label || other.id} ({other.id})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>{t.sessionId}</label>
+                      <input
+                        placeholder={t.sessionPlaceholder}
+                        value={selectedNode.data.sessionId || ""}
+                        onChange={(e) => updateSelectedNodeField("sessionId", e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
                       <label>{t.prompt}</label>
                       <textarea
                         value={selectedNode.data.promptTemplate || ""}
@@ -662,6 +703,35 @@ export default function App() {
                   <span className={`dot ${liveNodeState?.status === "RUNNING" ? "run" : liveNodeState?.status === "SUCCEEDED" ? "ok" : "err"}`} />
                   {liveNodeState?.status || "PENDING"}
                 </div>
+                {liveNodeState?.sessionId && (
+                  <div className="field">
+                    <label>
+                      🧵 Conversation ID {liveNodeState.sessionSource ? `(${liveNodeState.sessionSource})` : ""}
+                    </label>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input readOnly value={liveNodeState.sessionId} style={{ fontFamily: "monospace", fontSize: 11 }} />
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(liveNodeState.sessionId);
+                          notify(t.copiedToast);
+                        }}
+                      >
+                        {t.copyId}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {(() => {
+                  const ins = edges.filter((e) => e.target === selectedNode.id).map((e) => e.source);
+                  const outs = edges.filter((e) => e.source === selectedNode.id).map((e) => e.target);
+                  if (ins.length === 0 && outs.length === 0) return null;
+                  return (
+                    <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {t.wiredTo}: {ins.length ? ins.join(", ") : "input"} → <strong>{selectedNode.id}</strong> →{" "}
+                      {outs.length ? outs.join(", ") : activeRun?.origin?.threadId ? `callback(${activeRun.origin.host})` : "report"}
+                    </div>
+                  );
+                })()}
                 {liveNodeState?.error && (
                   <div style={{ color: "var(--red)", fontSize: 12 }}>{liveNodeState.error}</div>
                 )}

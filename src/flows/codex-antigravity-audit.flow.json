@@ -34,6 +34,7 @@
       "label": "Codex Auditor",
       "role": "audit",
       "access": "read-only",
+      "reuseSessionFrom": "spec",
       "model": "",
       "position": { "x": 700, "y": 140 },
       "promptTemplate": "Audit the actual workspace changes in {{project_path}} against the spec below.\n\nSpec:\n{{nodes.spec.output}}\n\nBuilder report:\n{{nodes.build.output}}\n\nGit diff summary:\n{{git.diff_stat}}\n\nReturn a concise PASS / PASS WITH NOTES / FAIL verdict with file/line findings. Do not modify any files."

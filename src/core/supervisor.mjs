@@ -370,6 +370,15 @@ export class RunSupervisor {
     const needsExclusiveLock =
       node.access === "write" || adapter.capabilities?.readOnlyEnforcement !== "enforced";
 
+    const effectiveSessionId =
+      node.sessionId ||
+      (node.reuseSessionFrom ? nodeOutputs.get(node.reuseSessionFrom)?.sessionId || null : null);
+    const sessionSource = node.sessionId
+      ? "pinned"
+      : node.reuseSessionFrom
+      ? `reused:${node.reuseSessionFrom}`
+      : "new";
+
     let wsLock = null;
     let sessLock = null;
 
@@ -382,10 +391,10 @@ export class RunSupervisor {
         waitTimeoutMs: 0,
       });
 
-      if (node.sessionId) {
+      if (effectiveSessionId) {
         sessLock = await acquireSessionLock({
           adapterId: adapter.id,
-          sessionId: node.sessionId,
+          sessionId: effectiveSessionId,
           runId,
           nodeId: node.id,
           waitTimeoutMs: 5000,
@@ -399,6 +408,8 @@ export class RunSupervisor {
         ns.status = "RUNNING";
         ns.attempt = 1;
         ns.startedAt = new Date().toISOString();
+        ns.sessionId = effectiveSessionId || ns.sessionId || null;
+        ns.sessionSource = sessionSource;
         ns.currentActivity = `Starting ${adapter.name || adapter.id}...`;
         return st;
       });
@@ -409,6 +420,8 @@ export class RunSupervisor {
         adapter: adapter.id,
         access: node.access,
         lockMode: needsExclusiveLock ? "exclusive" : "shared",
+        sessionId: effectiveSessionId,
+        sessionSource,
       });
 
       const { artifactDir } = writeNodeReport(runId, node.id, attemptId, "(running...)");
@@ -455,7 +468,7 @@ export class RunSupervisor {
           access: node.access,
           model: node.model || null,
           preset: node.preset || null,
-          sessionId: node.sessionId || null,
+          sessionId: effectiveSessionId,
           startupTimeoutMs: 45000,
           timeoutMs: timeoutSec > 0 ? timeoutSec * 1000 : 0,
           artifactDir,
@@ -527,6 +540,7 @@ export class RunSupervisor {
 
       return {
         ...rawResult,
+        sessionId: rawResult.sessionId || effectiveSessionId || null,
         status: normalizedStatus,
         reportFile,
         git,
@@ -581,8 +595,16 @@ export class RunSupervisor {
         .join("\n");
     });
 
+    const sessionChain = flow.nodes
+      .map((n) => {
+        const sid = finalState.nodes?.[n.id]?.sessionId || nodeOutputs.get(n.id)?.sessionId;
+        return `${n.id}(${n.adapter}:${sid ? sid.slice(0, 8) : "n/a"})`;
+      })
+      .join(" -> ");
+
     const message = [
       `[LOCAL-AGENT-FLOW CALLBACK | run=${runId} | flow=${flow.id} | status=${finalState.status} | duration=${finalState.durationSeconds}s]`,
+      `Conversations: ${sessionChain}`,
       "",
       summaryParts.join("\n\n"),
       "",

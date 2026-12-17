@@ -13,6 +13,8 @@ Workflows are strict, acyclic DAGs stored in `~/.local-agent-flow/flows/` (user-
 - `nodes[]`:
   - `id`, `adapter`, `label`, `role`, `access` (`"read-only"` | `"write"`)
   - `model` (optional), `preset` (for `preset-cmd` adapter)
+  - `sessionId` (optional): pin an existing conversation/thread UUID for this node (`resume` mode)
+  - `reuseSessionFrom` (optional): upstream ancestor node ID with the **same adapter** whose captured conversation ID will be reused automatically
   - `joinPolicy`: `"all_success"` (default) or `"all_settled"`
   - `position`: `{ x, y }` for the visual canvas
   - `promptTemplate`: prompt string with validated template variables

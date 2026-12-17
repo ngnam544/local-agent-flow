@@ -14,6 +14,7 @@ import { createDashboardServer } from "../src/server/http_server.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CLI_PATH = __filename;
+const BUNDLED_SKILL_PATH = path.resolve(__dirname, "..", "src", "templates", "SKILL.md");
 
 const MARKER_START = "# >>> local-agent-flow >>>";
 const MARKER_END = "# <<< local-agent-flow <<<";
@@ -170,6 +171,13 @@ function cmdInstall(flags) {
       ].join("\n");
       fs.writeFileSync(codexConfig, `${raw}\n${block}`, "utf8");
       console.log(`[OK] Registered MCP server in ${codexConfig}${bak ? ` (backup: ${path.basename(bak)})` : ""}`);
+
+      if (fs.existsSync(BUNDLED_SKILL_PATH)) {
+        const codexSkillDir = path.join(os.homedir(), ".codex", "skills", "local-agent-flow");
+        fs.mkdirSync(codexSkillDir, { recursive: true });
+        fs.copyFileSync(BUNDLED_SKILL_PATH, path.join(codexSkillDir, "SKILL.md"));
+        console.log(`[OK] Installed Codex agent skill at ${path.join(codexSkillDir, "SKILL.md")}`);
+      }
     } else {
       console.log(`[SKIP] ~/.codex not found; skipped Codex MCP registration.`);
     }
@@ -210,11 +218,20 @@ function cmdInstall(flags) {
         ),
         "utf8"
       );
-      console.log(`[OK] Installed Antigravity plugin at ${pluginDir}`);
+      if (fs.existsSync(BUNDLED_SKILL_PATH)) {
+        const agySkillDir = path.join(pluginDir, "skills", "local-agent-flow");
+        fs.mkdirSync(agySkillDir, { recursive: true });
+        fs.copyFileSync(BUNDLED_SKILL_PATH, path.join(agySkillDir, "SKILL.md"));
+      }
+      console.log(`[OK] Installed Antigravity plugin + skill at ${pluginDir}`);
     } else {
       console.log(`[SKIP] ~/.gemini/config not found; skipped Antigravity plugin install.`);
     }
   }
+
+  console.log(`\n[TIP] For Claude Code CLI, register with:`);
+  console.log(`  claude mcp add local-agent-flow -- "${nodeExe}" "${CLI_PATH}" mcp --host claude-code`);
+  console.log(`  (See docs/agent-guide.md for CLAUDE.md / AGENTS.md snippets.)`);
 }
 
 function cmdUninstall() {
@@ -227,6 +244,12 @@ function cmdUninstall() {
       fs.writeFileSync(codexConfig, raw.replace(blockRe, "\n").trimEnd() + "\n", "utf8");
       console.log(`[OK] Removed local_agent_flow block from ${codexConfig} (backup: ${path.basename(bak)})`);
     }
+  }
+
+  const codexSkillDir = path.join(os.homedir(), ".codex", "skills", "local-agent-flow");
+  if (fs.existsSync(codexSkillDir)) {
+    fs.rmSync(codexSkillDir, { recursive: true, force: true });
+    console.log(`[OK] Removed Codex agent skill ${codexSkillDir}`);
   }
 
   const pluginDir = path.join(os.homedir(), ".gemini", "config", "plugins", "local-agent-flow");
