@@ -2,9 +2,10 @@
 
 A **local, zero-API-key visual DAG workflow orchestrator** that connects the AI coding agents already installed and authenticated on your machine (**Codex**, **Antigravity**, **Claude Code**, and any custom CLI agent) into customizable, observable workflows.
 
-- **Zero runtime backend dependencies** (Node.js ≥ 22.13 / 24 LTS built-ins only)
+- **Zero runtime backend dependencies** (Node.js ≥ 20.12 / 22 / 24 LTS built-ins only)
 - **Zero extra API keys** — reuses your existing local CLI subscriptions
-- **Visual Flow Studio (React Flow)** — drag & drop custom flows (`Codex → Antigravity → Codex Audit`, `Codex → Claude`, parallel 2–3 branch reviews) and watch every node run live
+- **3 Ready-to-Run Starter Flows** — `codex-claude-audit` (`Codex → Claude Code → Codex Audit`), `codex-antigravity-audit` (`Codex → Antigravity → Codex Audit`), and `parallel-dual-review` (`Antigravity + Claude → Codex Synthesis`)
+- **Visual Flow Studio (React Flow)** — drag & drop custom flows, swap node adapters in 1 click, pin or reuse Conversation IDs across steps, and watch every node run live
 - **Safety-first core** — strict DAG validation, cross-run workspace locks, verified process-tree cancellation (`STOP`), repo-trust isolation, and authenticated localhost UI (`127.0.0.1`)
 - **4 clean extension seams** — plug in new CLI agents with a 15-line JSON file or a small JS adapter without touching core code
 
@@ -25,7 +26,8 @@ node bin/cli.mjs install
 
 ### Run directly from CLI
 ```bash
-node bin/cli.mjs run codex-antigravity-audit \
+# Works out of the box with Codex + Claude Code (or codex-antigravity-audit / parallel-dual-review)
+node bin/cli.mjs run codex-claude-audit \
   --project /path/to/your/repo \
   --task "Add input validation to the signup endpoint and add unit tests"
 ```

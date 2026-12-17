@@ -29,6 +29,8 @@ export function sanitizeFlowDefinition(raw) {
         role: String(n.role || "").trim(),
         access: n.access === "write" ? "write" : "read-only",
         model: n.model ? String(n.model).trim() : "",
+        sessionId: n.sessionId ? String(n.sessionId).trim() : undefined,
+        reuseSessionFrom: n.reuseSessionFrom ? String(n.reuseSessionFrom).trim() : undefined,
         preset: n.preset ? String(n.preset).trim() : undefined,
         joinPolicy: n.joinPolicy === "all_settled" ? "all_settled" : "all_success",
         timeoutSeconds:

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "codex-claude-audit",
+  "name": "Codex Spec → Claude Code Build → Codex Audit",
+  "description": "Zero-agy starter flow: Codex writes a read-only spec, Claude Code implements it, and Codex resumes the same thread to audit the git diff.",
+  "defaults": {
+    "timeoutSeconds": 0,
+    "globalPromptBudgetChars": 24000
+  },
+  "nodes": [
+    {
+      "id": "spec",
+      "adapter": "codex",
+      "label": "Codex Lead (Spec)",
+      "role": "spec",
+      "access": "read-only",
+      "model": "",
+      "position": { "x": 60, "y": 140 },
+      "promptTemplate": "You are the Tech Lead (read-only). Write a concise, actionable implementation specification and verification checklist for:\n\n{{input}}\n\nWorkspace: {{project_path}}\nDo not modify any files."
+    },
+    {
+      "id": "build",
+      "adapter": "claude-code",
+      "label": "Claude Code Builder",
+      "role": "build",
+      "access": "write",
+      "model": "",
+      "position": { "x": 380, "y": 140 },
+      "promptTemplate": "Implement the following specification carefully in {{project_path}}, verify your changes, and report Status, Files Modified, and Verification Results:\n\n{{prev.output}}"
+    },
+    {
+      "id": "audit",
+      "adapter": "codex",
+      "label": "Codex Auditor",
+      "role": "audit",
+      "access": "read-only",
+      "reuseSessionFrom": "spec",
+      "model": "",
+      "position": { "x": 700, "y": 140 },
+      "promptTemplate": "Audit the actual workspace changes in {{project_path}} against the spec below.\n\nSpec:\n{{nodes.spec.output}}\n\nBuilder report:\n{{nodes.build.output}}\n\nGit diff summary:\n{{git.diff_stat}}\n\nReturn a concise PASS / PASS WITH NOTES / FAIL verdict with file/line findings. Do not modify any files."
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "spec", "target": "build" },
+    { "id": "e2", "source": "build", "target": "audit" }
+  ]
+}

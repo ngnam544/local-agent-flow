@@ -8,6 +8,7 @@ export default function AgentNode({ data, selected }) {
   const isOk = st === "SUCCEEDED";
   const isErr = st === "FAILED" || st === "UNKNOWN";
   const isSkip = st === "SKIPPED" || st === "CANCELLED";
+  const isMissingCli = data.adapterAvailable === false;
 
   const cls = [
     "agent-node",
@@ -15,12 +16,13 @@ export default function AgentNode({ data, selected }) {
     isRun ? "is-running" : "",
     isOk ? "is-done" : "",
     isErr ? "is-error" : "",
+    !isRun && !isOk && !isErr && isMissingCli ? "is-warn" : "",
     isSkip ? "is-muted" : "",
   ]
     .filter(Boolean)
     .join(" ");
 
-  const dotCls = isRun ? "run" : isOk ? "ok" : isErr ? "err" : "idle";
+  const dotCls = isRun ? "run" : isOk ? "ok" : isErr ? "err" : isMissingCli ? "warn" : "idle";
 
   return (
     <div className={cls}>
@@ -30,10 +32,18 @@ export default function AgentNode({ data, selected }) {
         <span className="node-title">{data.label || data.id}</span>
         <span className={`dot ${dotCls}`} />
       </div>
+      <div className="node-id-sub">
+        #{data.id} · {data.adapterName || data.adapter}
+      </div>
       <div className="node-tags">
         <span className={`tag ${data.access === "write" ? "tag-write" : "tag-ro"}`}>
           {data.access === "write" ? data.tWrite : data.tReadOnly}
         </span>
+        {isMissingCli && (
+          <span className="tag tag-warn" title={data.adapterDetail || ""}>
+            ⚠️ {data.tNotInstalled}
+          </span>
+        )}
         {(data.effectiveModel || data.model || data.preset) && (
           <span className="tag tag-model">
             {data.effectiveModel || data.model || data.preset}

@@ -7,7 +7,7 @@ import { after, before, describe, test } from "node:test";
 import { validateFlow } from "../src/core/dag.mjs";
 import { createDeclarativeAdapter } from "../src/core/declarative_adapter.mjs";
 import { spawnManagedProcess } from "../src/core/process.mjs";
-import { loadAdapterRegistry, loadFlows } from "../src/core/registry.mjs";
+import { loadAdapterRegistry, loadFlows, saveUserFlow } from "../src/core/registry.mjs";
 import {
   createDurableRun,
   loadRunState,
@@ -579,5 +579,31 @@ describe("Codex v1 10-Point Acceptance Suite", () => {
     assert.equal(st.nodes.audit.sessionSource, "reused:spec");
     assert.equal(seenSessions[0].receivedSessionId, null);
     assert.equal(seenSessions[1].receivedSessionId, "conv-upstream-12345678");
+  });
+
+  test("12. All 3 built-in starter flows validate cleanly and saveUserFlow preserves sessionId/reuseSessionFrom", async () => {
+    const { adapters } = await loadAdapterRegistry(BUILTIN_ADAPTERS);
+    const flows = loadFlows();
+    const ids = flows.map((f) => f.id);
+    assert.ok(ids.includes("codex-antigravity-audit"));
+    assert.ok(ids.includes("codex-claude-audit"));
+    assert.ok(ids.includes("parallel-dual-review"));
+    for (const f of flows) {
+      const val = validateFlow(f, adapters);
+      assert.equal(val.valid, true, `Flow ${f.id} invalid: ${val.errors.join("; ")}`);
+    }
+
+    const saved = saveUserFlow({
+      schemaVersion: 1,
+      id: "saved-session-check",
+      name: "Saved Session Check",
+      nodes: [
+        { id: "n1", adapter: "codex", access: "read-only", sessionId: "sess-111", promptTemplate: "{{input}}" },
+        { id: "n2", adapter: "codex", access: "read-only", reuseSessionFrom: "n1", promptTemplate: "{{prev.output}}" },
+      ],
+      edges: [{ id: "e1", source: "n1", target: "n2" }],
+    });
+    assert.equal(saved.flow.nodes[0].sessionId, "sess-111");
+    assert.equal(saved.flow.nodes[1].reuseSessionFrom, "n1");
   });
 });

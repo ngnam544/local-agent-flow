@@ -5,6 +5,7 @@ import {
   Controls,
   MarkerType,
   ReactFlow,
+  ReactFlowProvider,
   useEdgesState,
   useNodesState,
 } from "@xyflow/react";
@@ -29,7 +30,20 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-export default function App() {
+function makeEdgeObj(e, status = null) {
+  const isOk = status === "SUCCEEDED";
+  const color = isOk ? "#38d39f" : "#58a6ff";
+  return {
+    id: e.id || `${e.source}-${e.target}`,
+    source: e.source,
+    target: e.target,
+    animated: status === "RUNNING",
+    markerEnd: { type: MarkerType.ArrowClosed, color },
+    style: { stroke: color, strokeWidth: 2 },
+  };
+}
+
+function FlowStudioInner() {
   const [lang, setLang] = useState("en");
   const t = DICT[lang];
 
@@ -37,16 +51,19 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [flows, setFlows] = useState([]);
   const [selectedFlowId, setSelectedFlowId] = useState("");
+  const [draftFlowName, setDraftFlowName] = useState("");
+  const [isDirty, setIsDirty] = useState(false);
+
   const [runs, setRuns] = useState([]);
   const [activeRunId, setActiveRunId] = useState(
     () => new URLSearchParams(location.search).get("run") || null
   );
   const [activeRun, setActiveRun] = useState(null);
   const [runFlowSnapshot, setRunFlowSnapshot] = useState(null);
-  const [tickNow, setTickNow] = useState(Date.now());
+  const [tickNow, setTickNow] = useState(() => Date.now());
 
-  const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [nodes, setNodes, onNodesChangeBase] = useNodesState([]);
+  const [edges, setEdges, onEdgesChangeBase] = useEdgesState([]);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
 
   const [runModalOpen, setRunModalOpen] = useState(false);
@@ -56,6 +73,9 @@ export default function App() {
 
   const importInputRef = useRef(null);
   const streamAbortRef = useRef(null);
+  const rfInstanceRef = useRef(null);
+  // Tracks which flow was hydrated into the editable canvas so background timers/polls NEVER wipe unsaved work
+  const hydratedEditKeyRef = useRef("");
 
   const notify = useCallback((msg) => {
     setToast(msg);
@@ -94,22 +114,99 @@ export default function App() {
     return () => clearInterval(iv);
   }, [loadBootstrap]);
 
+  const isRunActive = Boolean(
+    activeRunId && activeRun && ["QUEUED", "RUNNING", "CANCELLING"].includes(activeRun.status)
+  );
+
+  // Tick timer runs ONLY while viewing a live active run (zero ticks during flow editing!)
   useEffect(() => {
+    if (!isRunActive) return;
     const iv = setInterval(() => setTickNow(Date.now()), 1000);
     return () => clearInterval(iv);
-  }, []);
+  }, [isRunActive]);
 
   const currentFlow = useMemo(
     () => flows.find((f) => f.id === selectedFlowId) || null,
     [flows, selectedFlowId]
   );
 
-  // Sync canvas nodes/edges from either Live Run snapshot or Editable Flow
-  useEffect(() => {
-    const sourceFlow = activeRunId ? runFlowSnapshot : currentFlow;
-    if (!sourceFlow) return;
+  const scheduleFitView = useCallback(() => {
+    setTimeout(() => {
+      rfInstanceRef.current?.fitView({ padding: 0.22, duration: 180 });
+    }, 40);
+  }, []);
 
-    const rfNodes = (sourceFlow.nodes || []).map((n) => {
+  // 1) EDIT MODE HYDRATION: Runs ONLY when entering edit mode or switching selectedFlowId
+  useEffect(() => {
+    if (activeRunId || !currentFlow) return;
+    const editKey = `edit:${currentFlow.id}`;
+    if (hydratedEditKeyRef.current === editKey) return;
+    hydratedEditKeyRef.current = editKey;
+
+    setDraftFlowName(currentFlow.name || currentFlow.id);
+    setIsDirty(false);
+
+    const rfNodes = (currentFlow.nodes || []).map((n) => {
+      const adp = adaptersById.get(n.adapter);
+      return {
+        id: n.id,
+        type: "agent",
+        position: n.position || { x: 80, y: 120 },
+        data: {
+          ...n,
+          icon: adp?.icon || "⚡",
+          adapterName: adp?.name || n.adapter,
+          adapterAvailable: adp ? Boolean(adp.available) : true,
+          adapterDetail: adp?.detail || "",
+          tReadOnly: t.readOnly,
+          tWrite: t.write,
+          tNotInstalled: t.notInstalled,
+          lang,
+          liveStatus: null,
+          liveActivity: null,
+          liveSessionId: null,
+          liveSessionSource: null,
+          effectiveModel: null,
+          liveSeconds: null,
+        },
+      };
+    });
+    const rfEdges = (currentFlow.edges || []).map((e) => makeEdgeObj(e, null));
+    setNodes(rfNodes);
+    setEdges(rfEdges);
+    scheduleFitView();
+  }, [activeRunId, currentFlow, adaptersById, lang, t, setNodes, setEdges, scheduleFitView]);
+
+  // 2) IN-PLACE DISPLAY REFRESH IN EDIT MODE: Updates language/adapter metadata WITHOUT resetting unsaved nodes/edges
+  useEffect(() => {
+    if (activeRunId) return;
+    setNodes((prev) =>
+      prev.map((n) => {
+        const adp = adaptersById.get(n.data.adapter);
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            icon: adp?.icon || n.data.icon || "⚡",
+            adapterName: adp?.name || n.data.adapter,
+            adapterAvailable: adp ? Boolean(adp.available) : true,
+            adapterDetail: adp?.detail || "",
+            tReadOnly: t.readOnly,
+            tWrite: t.write,
+            tNotInstalled: t.notInstalled,
+            lang,
+          },
+        };
+      })
+    );
+  }, [activeRunId, adaptersById, lang, t, setNodes]);
+
+  // 3) LIVE RUN MODE SYNC: Updates read-only run snapshot & live progress
+  useEffect(() => {
+    if (!activeRunId || !runFlowSnapshot) return;
+    hydratedEditKeyRef.current = `run:${activeRunId}`;
+
+    const rfNodes = (runFlowSnapshot.nodes || []).map((n) => {
       const adp = adaptersById.get(n.adapter);
       const liveNode = activeRun?.nodes?.[n.id] || null;
       let liveSeconds = null;
@@ -126,8 +223,12 @@ export default function App() {
         data: {
           ...n,
           icon: adp?.icon || "⚡",
+          adapterName: adp?.name || n.adapter,
+          adapterAvailable: adp ? Boolean(adp.available) : true,
+          adapterDetail: adp?.detail || "",
           tReadOnly: t.readOnly,
           tWrite: t.write,
+          tNotInstalled: t.notInstalled,
           lang,
           liveStatus: liveNode?.status || null,
           liveActivity: liveNode?.currentActivity || null,
@@ -138,22 +239,18 @@ export default function App() {
         },
       };
     });
-
-    const rfEdges = (sourceFlow.edges || []).map((e) => {
-      const srcLive = activeRun?.nodes?.[e.source]?.status;
-      return {
-        id: e.id || `${e.source}-${e.target}`,
-        source: e.source,
-        target: e.target,
-        animated: srcLive === "RUNNING",
-        markerEnd: { type: MarkerType.ArrowClosed, color: srcLive === "SUCCEEDED" ? "#38d39f" : "#58a6ff" },
-        style: { stroke: srcLive === "SUCCEEDED" ? "#38d39f" : "#58a6ff", strokeWidth: 2 },
-      };
-    });
-
+    const rfEdges = (runFlowSnapshot.edges || []).map((e) =>
+      makeEdgeObj(e, activeRun?.nodes?.[e.source]?.status || null)
+    );
     setNodes(rfNodes);
     setEdges(rfEdges);
-  }, [activeRunId, runFlowSnapshot, currentFlow, activeRun, adaptersById, tickNow, lang, t, setNodes, setEdges]);
+  }, [activeRunId, runFlowSnapshot, activeRun, adaptersById, tickNow, lang, t, setNodes, setEdges]);
+
+  // Auto fitView when right inspector panel opens/closes or activeRunId changes
+  const hasInspector = Boolean(selectedNodeId);
+  useEffect(() => {
+    scheduleFitView();
+  }, [hasInspector, activeRunId, scheduleFitView]);
 
   // Authenticated fetch-based SSE stream for active run
   useEffect(() => {
@@ -216,35 +313,62 @@ export default function App() {
     return () => controller.abort();
   }, [activeRunId]);
 
+  const onNodesChange = useCallback(
+    (changes) => {
+      if (activeRunId) return;
+      onNodesChangeBase(changes);
+      if (changes.some((c) => c.type === "position" || c.type === "remove")) {
+        setIsDirty(true);
+      }
+    },
+    [activeRunId, onNodesChangeBase]
+  );
+
+  const onEdgesChange = useCallback(
+    (changes) => {
+      if (activeRunId) return;
+      onEdgesChangeBase(changes);
+      if (changes.some((c) => c.type !== "select")) {
+        setIsDirty(true);
+      }
+    },
+    [activeRunId, onEdgesChangeBase]
+  );
+
   const onConnect = useCallback(
     (params) => {
       if (activeRunId) return;
-      setEdges((eds) =>
-        addEdge(
-          {
-            ...params,
-            markerEnd: { type: MarkerType.ArrowClosed, color: "#58a6ff" },
-            style: { stroke: "#58a6ff", strokeWidth: 2 },
-          },
-          eds
-        )
-      );
+      setEdges((eds) => addEdge(makeEdgeObj(params, null), eds));
+      setIsDirty(true);
     },
     [activeRunId, setEdges]
   );
 
   const addAdapterNode = useCallback(
     (adapter, pos = null) => {
-      if (activeRunId) setActiveRunId(null);
-      const id = `${adapter.id.replace(/[^a-z0-9]/gi, "_")}_${Date.now().toString(36).slice(-4)}`;
+      if (activeRunId) {
+        setActiveRunId(null);
+        history.replaceState(null, "", "/");
+      }
+      const prefix = adapter.id.replace(/[^a-z0-9]/gi, "_");
+      let seq = nodes.length + 1;
+      let id = `${prefix}_${seq}`;
+      const existingIds = new Set(nodes.map((n) => n.id));
+      while (existingIds.has(id)) {
+        seq += 1;
+        id = `${prefix}_${seq}`;
+      }
       const isPreset = adapter.id === "preset-cmd";
       const newNode = {
         id,
         type: "agent",
-        position: pos || { x: 140 + (nodes.length % 4) * 90, y: 120 + (nodes.length % 3) * 80 },
+        position: pos || { x: 100 + (nodes.length % 4) * 260, y: 130 + Math.floor(nodes.length / 4) * 140 },
         data: {
           id,
           adapter: adapter.id,
+          adapterName: adapter.name,
+          adapterAvailable: Boolean(adapter.available),
+          adapterDetail: adapter.detail || "",
           label: adapter.name,
           role: isPreset ? "qa" : "build",
           access: isPreset ? "write" : "read-only",
@@ -254,27 +378,30 @@ export default function App() {
           icon: adapter.icon || "⚡",
           tReadOnly: t.readOnly,
           tWrite: t.write,
+          tNotInstalled: t.notInstalled,
           lang,
         },
       };
       setNodes((nds) => [...nds, newNode]);
       setSelectedNodeId(id);
+      setIsDirty(true);
     },
-    [activeRunId, nodes.length, setNodes, t, lang]
+    [activeRunId, nodes, setNodes, t, lang]
   );
 
   const buildFlowPayloadFromCanvas = useCallback(() => {
     const base = currentFlow || {
       schemaVersion: 1,
-      id: `custom_${Date.now().toString(36)}`,
+      id: `flow_${Date.now().toString(36)}`,
       name: "Custom Flow",
       description: "",
       defaults: { timeoutSeconds: 0, globalPromptBudgetChars: 24000 },
     };
+    const finalName = (draftFlowName || "").trim() || base.name || base.id;
     return {
       schemaVersion: 1,
       id: base.id,
-      name: base.name,
+      name: finalName,
       description: base.description || "",
       defaults: base.defaults || { timeoutSeconds: 0, globalPromptBudgetChars: 24000 },
       nodes: nodes.map((n) => ({
@@ -286,7 +413,7 @@ export default function App() {
         model: n.data.model || "",
         sessionId: n.data.sessionId || undefined,
         reuseSessionFrom: n.data.reuseSessionFrom || undefined,
-        preset: n.data.preset || undefined,
+        preset: n.data.adapter === "preset-cmd" ? n.data.preset || "test" : undefined,
         joinPolicy: n.data.joinPolicy || "all_success",
         position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
         promptTemplate: n.data.promptTemplate || "",
@@ -297,14 +424,16 @@ export default function App() {
         target: e.target,
       })),
     };
-  }, [currentFlow, nodes, edges]);
+  }, [currentFlow, draftFlowName, nodes, edges]);
 
   const handleSaveFlow = async () => {
     try {
       const payload = buildFlowPayloadFromCanvas();
       const res = await apiFetch("/api/flows", { method: "POST", body: JSON.stringify(payload) });
+      hydratedEditKeyRef.current = `edit:${res.flow.id}`;
       await loadBootstrap();
       setSelectedFlowId(res.flow.id);
+      setIsDirty(false);
       notify(t.savedToast);
     } catch (err) {
       notify(err.message);
@@ -313,21 +442,45 @@ export default function App() {
 
   const handleNewFlow = () => {
     setActiveRunId(null);
+    history.replaceState(null, "", "/");
     const id = `flow_${Date.now().toString(36).slice(-5)}`;
+    const name = `Custom Flow (${id})`;
     const blank = {
       schemaVersion: 1,
       id,
-      name: `Custom Flow (${id})`,
+      name,
       description: "",
+      _scope: "draft",
       defaults: { timeoutSeconds: 0, globalPromptBudgetChars: 24000 },
       nodes: [],
       edges: [],
     };
+    hydratedEditKeyRef.current = `edit:${id}`;
     setFlows((prev) => [blank, ...prev]);
     setSelectedFlowId(id);
+    setDraftFlowName(name);
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
+    setIsDirty(true);
+  };
+
+  const handleDeleteFlow = async () => {
+    if (!currentFlow || currentFlow._scope === "builtin") return;
+    try {
+      if (currentFlow._scope === "user") {
+        await apiFetch(`/api/flows/${encodeURIComponent(currentFlow.id)}`, { method: "DELETE" });
+      }
+      hydratedEditKeyRef.current = "";
+      const remaining = flows.filter((f) => f.id !== currentFlow.id);
+      setFlows(remaining);
+      setSelectedFlowId(remaining[0]?.id || "");
+      setSelectedNodeId(null);
+      await loadBootstrap();
+      notify(t.deletedFlowToast);
+    } catch (err) {
+      notify(err.message);
+    }
   };
 
   const handleExport = () => {
@@ -345,6 +498,7 @@ export default function App() {
     try {
       const parsed = JSON.parse(await file.text());
       const res = await apiFetch("/api/flows", { method: "POST", body: JSON.stringify(parsed) });
+      hydratedEditKeyRef.current = "";
       await loadBootstrap();
       setActiveRunId(null);
       setSelectedFlowId(res.flow.id);
@@ -390,22 +544,100 @@ export default function App() {
 
   const updateSelectedNodeField = (key, value) => {
     if (!selectedNodeId || activeRunId) return;
+    setIsDirty(true);
     setNodes((nds) =>
-      nds.map((n) =>
-        n.id === selectedNodeId ? { ...n, data: { ...n.data, [key]: value } } : n
-      )
+      nds.map((n) => {
+        if (n.id !== selectedNodeId) {
+          // If switching adapter on selectedNodeId, clear downstream reuseSessionFrom pointing to it
+          if (key === "adapter" && n.data.reuseSessionFrom === selectedNodeId) {
+            return { ...n, data: { ...n.data, reuseSessionFrom: "" } };
+          }
+          return n;
+        }
+        if (key === "adapter") {
+          const adp = adaptersById.get(value);
+          const isPreset = value === "preset-cmd";
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              adapter: value,
+              adapterName: adp?.name || value,
+              adapterAvailable: adp ? Boolean(adp.available) : true,
+              adapterDetail: adp?.detail || "",
+              icon: adp?.icon || "⚡",
+              preset: isPreset ? n.data.preset || "test" : undefined,
+              access: isPreset ? "write" : n.data.access,
+              reuseSessionFrom: "",
+            },
+          };
+        }
+        return { ...n, data: { ...n.data, [key]: value } };
+      })
     );
   };
 
   const deleteSelectedNode = () => {
     if (!selectedNodeId || activeRunId) return;
-    setNodes((nds) => nds.filter((n) => n.id !== selectedNodeId));
+    setIsDirty(true);
+    setNodes((nds) =>
+      nds
+        .filter((n) => n.id !== selectedNodeId)
+        .map((n) =>
+          n.data.reuseSessionFrom === selectedNodeId
+            ? { ...n, data: { ...n.data, reuseSessionFrom: "" } }
+            : n
+        )
+    );
     setEdges((eds) => eds.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId));
     setSelectedNodeId(null);
   };
 
+  // Compute upstream ancestors for selected node so we can offer exact legal template variables!
+  const selectedUpstreamVars = useMemo(() => {
+    if (!selectedNode) return [];
+    const directParents = edges.filter((e) => e.target === selectedNode.id).map((e) => e.source);
+    const ancestors = [];
+    const seen = new Set();
+    const queue = [...directParents];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (!cur || seen.has(cur)) continue;
+      seen.add(cur);
+      ancestors.push(cur);
+      for (const e of edges) {
+        if (e.target === cur && !seen.has(e.source)) queue.push(e.source);
+      }
+    }
+    const vars = ["{{input}}", "{{project_path}}"];
+    if (directParents.length === 1) {
+      vars.push("{{prev.output}}");
+    }
+    for (const anc of ancestors) {
+      vars.push(`{{nodes.${anc}.output}}`);
+    }
+    if (ancestors.length > 0) {
+      vars.push("{{git.diff_stat}}");
+    }
+    return vars;
+  }, [selectedNode, edges]);
+
+  // Detect any nodes in the current canvas using an unavailable CLI adapter
+  const unavailableNodesInFlow = useMemo(() => {
+    return nodes.filter((n) => {
+      const adp = adaptersById.get(n.data.adapter);
+      return adp && !adp.available;
+    });
+  }, [nodes, adaptersById]);
+
+  const readyAdapterCount = useMemo(
+    () => (health?.adapters || []).filter((a) => a.available).length,
+    [health]
+  );
+  const totalAdapterCount = (health?.adapters || []).length;
+
   const liveNodeState = activeRun && selectedNodeId ? activeRun.nodes?.[selectedNodeId] : null;
-  const isRunActive = activeRun && ["QUEUED", "RUNNING", "CANCELLING"].includes(activeRun.status);
+  const canDeleteFlow = !activeRunId && currentFlow && currentFlow._scope !== "builtin";
 
   return (
     <div className="shell">
@@ -416,10 +648,13 @@ export default function App() {
             <span>{t.brand}</span>
           </div>
           <select
+            className="flow-select"
             value={selectedFlowId}
             onChange={(e) => {
               setActiveRunId(null);
+              hydratedEditKeyRef.current = "";
               setSelectedFlowId(e.target.value);
+              setSelectedNodeId(null);
               history.replaceState(null, "", "/");
             }}
           >
@@ -429,8 +664,30 @@ export default function App() {
               </option>
             ))}
           </select>
+          {!activeRunId && (
+            <input
+              className="flow-name-input"
+              placeholder={t.flowNamePlaceholder}
+              value={draftFlowName}
+              onChange={(e) => {
+                setDraftFlowName(e.target.value);
+                setIsDirty(true);
+              }}
+              title="Flow Name"
+            />
+          )}
           <button onClick={handleNewFlow}>+ {t.newFlow}</button>
-          {!activeRunId && <button onClick={handleSaveFlow}>{t.save}</button>}
+          {!activeRunId && (
+            <button onClick={handleSaveFlow}>
+              {t.save}
+              {isDirty ? " ●" : ""}
+            </button>
+          )}
+          {canDeleteFlow && (
+            <button className="danger" onClick={handleDeleteFlow} title={t.deleteFlow}>
+              🗑 {t.deleteFlow}
+            </button>
+          )}
           <button onClick={handleExport}>{t.exportJson}</button>
           <button onClick={() => importInputRef.current?.click()}>{t.importJson}</button>
           <input
@@ -443,16 +700,23 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
-          {(health?.adapters || []).slice(0, 4).map((a) => (
-            <span className="chip" key={a.id} title={a.detail || ""}>
-              <span className={`dot ${a.available ? "ok" : "idle"}`} />
-              {a.name}
+          {totalAdapterCount > 0 && (
+            <span
+              className="chip"
+              onClick={() => setRailTab("palette")}
+              style={{ cursor: "pointer" }}
+              title={(health?.adapters || [])
+                .map((a) => `${a.available ? "✓" : "✗"} ${a.name}: ${a.detail || ""}`)
+                .join("\n")}
+            >
+              <span className={`dot ${readyAdapterCount > 0 ? "ok" : "warn"}`} />
+              {readyAdapterCount}/{totalAdapterCount} {t.agentsReady}
             </span>
-          ))}
+          )}
           <button onClick={() => setLang((l) => (l === "en" ? "vi" : "en"))}>
             {lang.toUpperCase()}
           </button>
-          <button className="primary" onClick={() => setRunModalOpen(true)}>
+          <button className="primary" onClick={() => setRunModalOpen(true)} disabled={nodes.length === 0}>
             ▶ {t.run}
           </button>
         </div>
@@ -482,20 +746,26 @@ export default function App() {
                 {(health?.adapters || []).map((adp) => (
                   <div
                     key={adp.id}
-                    className="palette-card"
+                    className={`palette-card ${adp.available ? "" : "is-unavailable"}`}
                     draggable
                     onDragStart={(e) => {
                       e.dataTransfer.setData("application/laf-adapter", adp.id);
                       e.dataTransfer.effectAllowed = "move";
                     }}
                   >
-                    <div className="palette-left">
-                      <span>{adp.icon || "🔌"}</span>
-                      <span className="palette-name">{adp.name}</span>
+                    <div className="palette-row">
+                      <div className="palette-left">
+                        <span className={`dot ${adp.available ? "ok" : "warn"}`} />
+                        <span>{adp.icon || "🔌"}</span>
+                        <span className="palette-name">{adp.name}</span>
+                      </div>
+                      <button onClick={() => addAdapterNode(adp)} style={{ padding: "3px 8px" }}>
+                        +
+                      </button>
                     </div>
-                    <button onClick={() => addAdapterNode(adp)} style={{ padding: "3px 8px" }}>
-                      +
-                    </button>
+                    {!adp.available && adp.detail && (
+                      <div className="palette-sub">⚠️ {adp.detail}</div>
+                    )}
                   </div>
                 ))}
               </>
@@ -546,13 +816,15 @@ export default function App() {
             const adpId = e.dataTransfer.getData("application/laf-adapter");
             const adp = adaptersById.get(adpId);
             if (!adp) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            addAdapterNode(adp, { x: e.clientX - rect.left - 110, y: e.clientY - rect.top - 30 });
+            const pos = rfInstanceRef.current
+              ? rfInstanceRef.current.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+              : { x: 140, y: 140 };
+            addAdapterNode(adp, pos);
           }}
         >
           {activeRun && (
             <div className="live-banner">
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <span className={`dot ${isRunActive ? "run" : activeRun.status === "SUCCEEDED" ? "ok" : "err"}`} />
                 <strong>{activeRun.projectName}</strong>
                 <span style={{ color: "var(--muted)", fontSize: 12 }}>
@@ -576,6 +848,7 @@ export default function App() {
                 )}
                 <button
                   onClick={() => {
+                    hydratedEditKeyRef.current = "";
                     setActiveRunId(null);
                     history.replaceState(null, "", "/");
                   }}
@@ -590,6 +863,10 @@ export default function App() {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            onInit={(inst) => {
+              rfInstanceRef.current = inst;
+              scheduleFitView();
+            }}
             onNodesChange={activeRunId ? undefined : onNodesChange}
             onEdgesChange={activeRunId ? undefined : onEdgesChange}
             onConnect={onConnect}
@@ -605,7 +882,7 @@ export default function App() {
         {selectedNode && (
           <aside className="inspector">
             <h3>
-              <span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {selectedNode.data.icon} {selectedNode.data.label}
               </span>
               <button onClick={() => setSelectedNodeId(null)} style={{ padding: "2px 7px" }}>
@@ -613,8 +890,47 @@ export default function App() {
               </button>
             </h3>
 
+            <div className="field">
+              <label>{t.nodeId}</label>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <input
+                  readOnly
+                  value={`#${selectedNode.id}  →  {{nodes.${selectedNode.id}.output}}`}
+                  style={{ fontFamily: "var(--mono)", fontSize: 11, flex: 1 }}
+                />
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(`{{nodes.${selectedNode.id}.output}}`);
+                    notify(t.copiedToast);
+                  }}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+
             {!activeRunId ? (
               <>
+                <div className="field">
+                  <label>{t.adapter}</label>
+                  <select
+                    value={selectedNode.data.adapter || ""}
+                    onChange={(e) => updateSelectedNodeField("adapter", e.target.value)}
+                  >
+                    {(health?.adapters || []).map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.available ? "✅" : "⚠️"} {a.name} ({a.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedNode.data.adapterAvailable === false && (
+                  <div className="warn-box">
+                    ⚠️ {selectedNode.data.adapterDetail || t.notInstalled}
+                  </div>
+                )}
+
                 <div className="field">
                   <label>{t.label}</label>
                   <input
@@ -671,7 +987,7 @@ export default function App() {
                           )
                           .map((other) => (
                             <option key={other.id} value={other.id}>
-                              🔗 {other.data.label || other.id} ({other.id})
+                              🔗 {other.data.label || other.id} (#{other.id})
                             </option>
                           ))}
                       </select>
@@ -686,6 +1002,24 @@ export default function App() {
                     </div>
                     <div className="field">
                       <label>{t.prompt}</label>
+                      <div className="var-pills" title={t.insertVars}>
+                        {selectedUpstreamVars.map((v) => (
+                          <span
+                            key={v}
+                            className="var-pill"
+                            onClick={() =>
+                              updateSelectedNodeField(
+                                "promptTemplate",
+                                `${selectedNode.data.promptTemplate || ""}${
+                                  selectedNode.data.promptTemplate ? "\n" : ""
+                                }${v}`
+                              )
+                            }
+                          >
+                            + {v}
+                          </span>
+                        ))}
+                      </div>
                       <textarea
                         value={selectedNode.data.promptTemplate || ""}
                         onChange={(e) => updateSelectedNodeField("promptTemplate", e.target.value)}
@@ -709,7 +1043,11 @@ export default function App() {
                       🧵 Conversation ID {liveNodeState.sessionSource ? `(${liveNodeState.sessionSource})` : ""}
                     </label>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input readOnly value={liveNodeState.sessionId} style={{ fontFamily: "monospace", fontSize: 11 }} />
+                      <input
+                        readOnly
+                        value={liveNodeState.sessionId}
+                        style={{ fontFamily: "var(--mono)", fontSize: 11, flex: 1 }}
+                      />
                       <button
                         onClick={() => {
                           navigator.clipboard?.writeText(liveNodeState.sessionId);
@@ -761,6 +1099,16 @@ export default function App() {
         <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setRunModalOpen(false)}>
           <div className="modal">
             <h3>{t.runModalTitle}</h3>
+            {unavailableNodesInFlow.length > 0 && (
+              <div className="warn-box">
+                <strong>⚠️ {t.missingCliWarn}</strong>
+                <div style={{ marginTop: 4 }}>
+                  {unavailableNodesInFlow
+                    .map((n) => `#${n.id} (${n.data.adapterName || n.data.adapter}: ${n.data.adapterDetail || t.notInstalled})`)
+                    .join(" · ")}
+                </div>
+              </div>
+            )}
             <div className="field">
               <label>{t.projectPath}</label>
               <input
@@ -779,7 +1127,11 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button onClick={() => setRunModalOpen(false)}>{t.cancel}</button>
-              <button className="primary" onClick={handleStartRun} disabled={!projectPath.trim() || !taskInput.trim()}>
+              <button
+                className="primary"
+                onClick={handleStartRun}
+                disabled={!projectPath.trim() || !taskInput.trim()}
+              >
                 ▶ {t.startNow}
               </button>
             </div>
@@ -789,5 +1141,13 @@ export default function App() {
 
       {toast && <div className="toast">{toast}</div>}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ReactFlowProvider>
+      <FlowStudioInner />
+    </ReactFlowProvider>
   );
 }
