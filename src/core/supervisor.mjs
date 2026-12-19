@@ -316,17 +316,156 @@ export class RunSupervisor {
       error: finalState.error,
     });
 
+    // Auto-cleanup temporary flow-spawned sessions according to policy (default: on_success)
+    const cleanupPolicy =
+      flow.defaults?.cleanupSessions || this.userConfig.cleanupSessions || "on_success";
+    const shouldAutoClean =
+      (cleanupPolicy === "on_success" && finalState.status === "SUCCEEDED") ||
+      cleanupPolicy === "always";
+
+    if (shouldAutoClean) {
+      await this.cleanupRunSessions(runId).catch(() => {});
+    } else {
+      updateRunState(runId, (st) => {
+        if (!st.cleanup) st.cleanup = { policy: cleanupPolicy };
+        st.cleanup.policy = cleanupPolicy;
+        st.cleanup.state = "kept";
+        st.cleanup.updatedAt = new Date().toISOString();
+        return st;
+      });
+    }
+
+    const refreshedState = loadRunState(runId) || finalState;
+
     // Decoupled Callback Delivery (never on CANCELLED runs)
     if (
       this.callbackRouter &&
-      finalState.status !== "CANCELLED" &&
-      finalState.callback?.policy === "on_terminal" &&
-      finalState.origin?.threadId
+      refreshedState.status !== "CANCELLED" &&
+      refreshedState.callback?.policy === "on_terminal" &&
+      refreshedState.origin?.threadId
     ) {
-      await this._deliverRunCallback(runId, finalState, flow, nodeOutputs);
+      await this._deliverRunCallback(runId, refreshedState, flow, nodeOutputs);
     }
 
     return loadRunState(runId);
+  }
+
+  /**
+   * Safely deletes ONLY temporary sessions spawned fresh by this run (`sessionSource === "new"`).
+   * Hard invariants:
+   * - NEVER deletes `origin.threadId` (the user's calling conversation).
+   * - NEVER deletes `sessionSource === "pinned"` (user-supplied conversation IDs).
+   * - Deduplicates shared `reuseSessionFrom` sessions and marks all sharing nodes cleaned.
+   */
+  async cleanupRunSessions(runId) {
+    const st = loadRunState(runId);
+    if (!st) throw new Error(`Run not found: ${runId}`);
+    if (!TERMINAL_RUN_STATES.has(st.status)) {
+      throw new Error(`Cannot clean sessions while run ${runId} is still ${st.status}`);
+    }
+
+    const originThreadId = st.origin?.threadId ? String(st.origin.threadId).trim() : null;
+    const targets = new Map(); // key `${adapter}:${sessionId}` -> { adapterId, sessionId, ephemeral, nodeIds: [] }
+
+    // 1) Collect fresh spawned sessions (`sessionSource === "new"`)
+    for (const ns of Object.values(st.nodes || {})) {
+      if (ns.sessionSource !== "new") continue;
+      if (ns.sessionCleaned) continue;
+      const sid = ns.sessionId ? String(ns.sessionId).trim() : "";
+      if (!sid && !ns.ephemeral) continue;
+      if (originThreadId && sid === originThreadId) continue;
+
+      const key = `${ns.adapter}:${sid || ns.id}`;
+      if (!targets.has(key)) {
+        targets.set(key, {
+          adapterId: ns.adapter,
+          sessionId: sid || null,
+          ephemeral: Boolean(ns.ephemeral),
+          nodeIds: [ns.id],
+        });
+      } else {
+        targets.get(key).nodeIds.push(ns.id);
+      }
+    }
+
+    // Also include downstream `reused:<id>` nodes in nodeIds so their UI badge marks cleaned too
+    for (const ns of Object.values(st.nodes || {})) {
+      if (!ns.sessionId || !String(ns.sessionSource || "").startsWith("reused:")) continue;
+      const key = `${ns.adapter}:${String(ns.sessionId).trim()}`;
+      if (targets.has(key) && !targets.get(key).nodeIds.includes(ns.id)) {
+        targets.get(key).nodeIds.push(ns.id);
+      }
+    }
+
+    const results = [];
+    let cleanedCount = 0;
+
+    for (const t of targets.values()) {
+      const adapter = this.adapters.get(t.adapterId);
+      if (!adapter || typeof adapter.cleanupSession !== "function") {
+        results.push({
+          adapter: t.adapterId,
+          sessionId: t.sessionId,
+          cleaned: false,
+          method: "unsupported",
+        });
+        continue;
+      }
+      try {
+        const res = await adapter.cleanupSession({
+          sessionId: t.sessionId,
+          projectPath: st.projectPath,
+          userConfig: this.userConfig,
+          ephemeral: t.ephemeral,
+        });
+        const ok = Boolean(res?.cleaned);
+        if (ok) cleanedCount += 1;
+        results.push({
+          adapter: t.adapterId,
+          sessionId: t.sessionId,
+          nodeIds: t.nodeIds,
+          cleaned: ok,
+          method: res?.method || "cleanupSession",
+          error: res?.error || null,
+        });
+      } catch (err) {
+        results.push({
+          adapter: t.adapterId,
+          sessionId: t.sessionId,
+          nodeIds: t.nodeIds,
+          cleaned: false,
+          method: "error",
+          error: truncateText(err.message || String(err), 300),
+        });
+      }
+    }
+
+    const cleanedNodeIds = new Set(
+      results.filter((r) => r.cleaned).flatMap((r) => r.nodeIds || [])
+    );
+    const nowIso = new Date().toISOString();
+
+    updateRunState(runId, (cur) => {
+      for (const nid of cleanedNodeIds) {
+        if (cur.nodes?.[nid]) cur.nodes[nid].sessionCleaned = true;
+      }
+      cur.cleanup = {
+        policy: cur.cleanup?.policy || "on_success",
+        state: "done",
+        cleanedCount: (cur.cleanup?.cleanedCount || 0) + cleanedCount,
+        results,
+        updatedAt: nowIso,
+      };
+      return cur;
+    });
+
+    appendRunEvent(runId, {
+      type: "sessions_cleaned",
+      cleanedCount,
+      results,
+    });
+
+    return { runId, cleanedCount, results };
   }
 
   async _executeNode({
@@ -458,6 +597,12 @@ export class RunSupervisor {
           ? flow.defaults.timeoutSeconds
           : 0;
 
+      const cleanupPolicy =
+        flow.defaults?.cleanupSessions || this.userConfig.cleanupSessions || "on_success";
+      const isReusedDownstream = flow.nodes.some((other) => other.reuseSessionFrom === node.id);
+      const useEphemeral = !effectiveSessionId && !isReusedDownstream && cleanupPolicy === "always";
+      const useNoPersist = !effectiveSessionId && !isReusedDownstream && cleanupPolicy !== "keep";
+
       const handle = adapter.start(
         {
           runId,
@@ -469,6 +614,8 @@ export class RunSupervisor {
           model: node.model || null,
           preset: node.preset || null,
           sessionId: effectiveSessionId,
+          ephemeral: useEphemeral,
+          noPersist: useNoPersist,
           startupTimeoutMs: 45000,
           timeoutMs: timeoutSec > 0 ? timeoutSec * 1000 : 0,
           artifactDir,
@@ -517,6 +664,8 @@ export class RunSupervisor {
         ns.durationSeconds = durationSeconds;
         ns.effectiveModel = rawResult.effectiveModel || node.model || null;
         ns.sessionId = rawResult.sessionId || ns.sessionId || null;
+        ns.ephemeral = Boolean(rawResult.ephemeral);
+        if (rawResult.ephemeral) ns.sessionCleaned = true;
         ns.reportFile = reportFile;
         ns.outputPreview = truncateText(rawResult.output || "", 4000);
         ns.error = rawResult.error || null;
@@ -602,9 +751,14 @@ export class RunSupervisor {
       })
       .join(" -> ");
 
+    const cleanupNote =
+      finalState.cleanup?.state === "done"
+        ? `Temp chats cleaned: ${finalState.cleanup.cleanedCount}`
+        : `Temp chats policy: ${finalState.cleanup?.policy || "on_success"}`;
+
     const message = [
       `[LOCAL-AGENT-FLOW CALLBACK | run=${runId} | flow=${flow.id} | status=${finalState.status} | duration=${finalState.durationSeconds}s]`,
-      `Conversations: ${sessionChain}`,
+      `Conversations: ${sessionChain} (${cleanupNote})`,
       "",
       summaryParts.join("\n\n"),
       "",

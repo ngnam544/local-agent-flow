@@ -388,6 +388,14 @@ export function createDashboardServer({
         return;
       }
 
+      const cleanMatch = pathname.match(/^\/api\/runs\/([A-Za-z0-9._-]+)\/clean$/);
+      if (req.method === "POST" && cleanMatch) {
+        const runId = assertSafeId(cleanMatch[1], "runId");
+        const result = await supervisor.cleanupRunSessions(runId);
+        sendJson(res, 200, result);
+        return;
+      }
+
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
       const status = err.statusCode || (err.code === "INVALID_FLOW" ? 400 : 500);

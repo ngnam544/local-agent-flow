@@ -72,3 +72,21 @@ You have **two deterministic ways** to keep using the exact same conversation in
 | **Codex** | Thread UUID (`1111...`) | Copy from Visual Flow Studio (`Copy ID`), `flow_status`, or Codex CLI `exec --json` (`thread_id`). |
 | **Antigravity** | Conversation UUID (`aaaa...`) | Copy from Visual Flow Studio (`Copy ID`), `flow_status`, or Antigravity conversation folder name under `~/.gemini/antigravity/brain/<uuid>`. |
 | **Claude Code** | Session UUID | Copy from Visual Flow Studio (`Copy ID`), `flow_status`, or `claude --resume` session picker (`session_id`). |
+
+---
+
+## Automatic Cleanup of Temporary One-Shot Chats (`cleanupSessions`)
+
+Without cleanup, every automated run would leave behind cluttering one-shot chats in Codex, Antigravity, and Claude Code.
+
+By default, every flow uses `"cleanupSessions": "on_success"`:
+1. **When the full flow (including the final Audit step) finishes `SUCCEEDED`:**
+   - All node outputs, prompts, and git diffs are permanently saved in `~/.local-agent-flow/runs/<runId>/nodes/<nodeId>/attempt-1/report.md`.
+   - `RunSupervisor` automatically deletes ONLY temporary conversations spawned fresh by that run (`sessionSource === "new"`):
+     - **Codex:** `codex delete --force <sessionId>` (or `--ephemeral` under `"always"`)
+     - **Antigravity:** `agy conversations clean --yes <sessionId>`
+     - **Claude Code:** `--no-session-persistence` on standalone fresh nodes
+2. **Hard Safety Guarantees:**
+   - **Never** deletes `origin.threadId` (the main chat that called `flow_run`).
+   - **Never** deletes `sessionSource === "pinned"` (existing conversations you explicitly pinned).
+   - If a run **FAILS** under `"on_success"`, the failed chat is kept alive so you can inspect or `--resume` it to debug, then clean up later with `node bin/cli.mjs clean` (or `flow_clean` / the `🧹 Clean temp chats` button in Studio).

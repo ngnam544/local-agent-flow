@@ -1,8 +1,14 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { probeBinaryVersion, resolveCodexBinary } from "../core/binaries.mjs";
 import { truncateText } from "../core/paths.mjs";
 import { spawnManagedProcess } from "../core/process.mjs";
+
+const execFileAsync = promisify(execFile);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default {
   apiVersion: 1,
@@ -16,6 +22,7 @@ export default {
     streaming: "ndjson",
     cancellation: "process-tree",
     resume: true,
+    cleanup: true,
   },
 
   async detect(ctx = {}) {
@@ -52,6 +59,7 @@ export default {
     const lastMsgFile = path.join(ctx.artifactDir, "codex_last_message.md");
     const sandboxFlag = ctx.access === "read-only" ? "read-only" : "workspace-write";
 
+    const useEphemeral = Boolean(!ctx.sessionId && ctx.ephemeral);
     const args = [];
     if (ctx.sessionId) {
       args.push("exec", "resume", ctx.sessionId, "--json", "-o", lastMsgFile, "--skip-git-repo-check");
@@ -69,6 +77,7 @@ export default {
         lastMsgFile,
         "--skip-git-repo-check"
       );
+      if (useEphemeral) args.push("--ephemeral");
       if (ctx.model) args.push("-m", ctx.model);
       args.push("-");
     }
@@ -161,6 +170,7 @@ export default {
         output: finalOutput || "",
         artifactPaths: fs.existsSync(lastMsgFile) ? [lastMsgFile] : [],
         sessionId,
+        ephemeral: useEphemeral,
         effectiveModel: ctx.model || null,
         usage,
         error:
@@ -174,5 +184,24 @@ export default {
       result,
       cancel: (reason) => handle.cancel(reason),
     };
+  },
+
+  async cleanupSession({ sessionId, projectPath, userConfig, ephemeral } = {}) {
+    if (ephemeral) {
+      return { cleaned: true, method: "codex_ephemeral" };
+    }
+    if (!sessionId || !UUID_RE.test(String(sessionId).trim())) {
+      return { cleaned: false, method: "skip_non_uuid" };
+    }
+    const codexBin = resolveCodexBinary(userConfig?.binaries);
+    if (!codexBin) {
+      return { cleaned: false, method: "codex_delete", error: "codex binary not found" };
+    }
+    await execFileAsync(codexBin, ["delete", "--force", String(sessionId).trim()], {
+      cwd: projectPath && fs.existsSync(projectPath) ? projectPath : os.homedir(),
+      timeout: 15000,
+      windowsHide: true,
+    });
+    return { cleaned: true, method: "codex_delete" };
   },
 };

@@ -98,6 +98,20 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "flow_clean",
+    description:
+      "Delete temporary one-shot CLI conversations spawned by completed flow run(s) while preserving local reports, pinned user sessions, and originating threads.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        run_id: {
+          type: "string",
+          description: "Specific completed run_id to clean. Omit to sweep the 20 most recent completed runs.",
+        },
+      },
+    },
+  },
 ];
 
 export async function startMcpServer({ hostLabel = "mcp" } = {}) {
@@ -198,6 +212,27 @@ export async function startMcpServer({ hostLabel = "mcp" } = {}) {
 
     if (name === "flow_stop") {
       return await supervisor.cancelRun(args.run_id, args.reason || "Stopped via MCP");
+    }
+
+    if (name === "flow_clean") {
+      if (args.run_id) {
+        return await supervisor.cleanupRunSessions(args.run_id);
+      }
+      const recent = listRuns(20).filter((r) =>
+        ["SUCCEEDED", "FAILED", "CANCELLED", "UNKNOWN"].includes(r.status)
+      );
+      const summaries = [];
+      let totalCleaned = 0;
+      for (const r of recent) {
+        const res = await supervisor.cleanupRunSessions(r.runId).catch((e) => ({
+          runId: r.runId,
+          cleanedCount: 0,
+          error: e.message,
+        }));
+        totalCleaned += res.cleanedCount || 0;
+        if ((res.cleanedCount || 0) > 0) summaries.push(res);
+      }
+      return { sweptRuns: recent.length, totalCleaned, runs: summaries };
     }
 
     throw new Error(`Unknown tool: ${name}`);

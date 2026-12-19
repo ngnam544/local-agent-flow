@@ -64,6 +64,9 @@ export function createDurableRun({ runId, flow, projectPath, input, origin, call
       toolCallsCount: 0,
       effectiveModel: null,
       sessionId: null,
+      sessionSource: null,
+      sessionCleaned: false,
+      ephemeral: false,
       reportFile: null,
       outputPreview: "",
       error: null,
@@ -89,6 +92,12 @@ export function createDurableRun({ runId, flow, projectPath, input, origin, call
       claimedAt: now,
     },
     origin: origin || { host: "cli", threadId: null },
+    cleanup: {
+      policy: immutableFlow.defaults?.cleanupSessions || "on_success",
+      state: "pending",
+      cleanedCount: 0,
+      updatedAt: null,
+    },
     callback: {
       policy: callbackPolicy || (origin?.threadId ? "on_terminal" : "none"),
       state: origin?.threadId ? "pending" : "skipped",

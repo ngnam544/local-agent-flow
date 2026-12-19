@@ -5,7 +5,8 @@
   "description": "Two read-only reviewers inspect the workspace in parallel and Codex synthesizes a unified verdict.",
   "defaults": {
     "timeoutSeconds": 0,
-    "globalPromptBudgetChars": 24000
+    "globalPromptBudgetChars": 24000,
+    "cleanupSessions": "on_success"
   },
   "nodes": [
     {

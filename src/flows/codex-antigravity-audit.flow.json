@@ -5,7 +5,8 @@
   "description": "1-loop delegation: Codex writes a read-only spec, Antigravity implements it, and Codex audits the final diff.",
   "defaults": {
     "timeoutSeconds": 0,
-    "globalPromptBudgetChars": 24000
+    "globalPromptBudgetChars": 24000,
+    "cleanupSessions": "on_success"
   },
   "nodes": [
     {

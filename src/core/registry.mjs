@@ -67,6 +67,9 @@ export function sanitizeFlowDefinition(raw) {
         raw.defaults?.globalPromptBudgetChars > 1000
           ? Math.min(100000, Number(raw.defaults.globalPromptBudgetChars))
           : 24000,
+      cleanupSessions: ["on_success", "always", "keep"].includes(raw.defaults?.cleanupSessions)
+        ? raw.defaults.cleanupSessions
+        : "on_success",
     },
     nodes,
     edges,
@@ -188,6 +191,9 @@ export function loadUserConfig() {
       ...(cfg.presets || {}),
     },
     binaries: cfg.binaries || {},
+    cleanupSessions: ["on_success", "always", "keep"].includes(cfg.cleanupSessions)
+      ? cfg.cleanupSessions
+      : "on_success",
     experimentalDesktopSidecar: Boolean(cfg.experimentalDesktopSidecar),
     uiPort: Number(cfg.uiPort) || 4789,
   };

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAdapterRegistry, loadFlows, loadUserConfig } from "../src/core/registry.mjs";
 import { ensureFlowDirs } from "../src/core/paths.mjs";
+import { listRuns, TERMINAL_RUN_STATES } from "../src/core/store.mjs";
 import { RunSupervisor } from "../src/core/supervisor.mjs";
 import { createCallbackRouter } from "../src/integrations/callbacks.mjs";
 import { BUILTIN_ADAPTERS, startMcpServer } from "../src/integrations/mcp_server.mjs";
@@ -259,6 +260,26 @@ function cmdUninstall() {
   }
 }
 
+async function cmdClean(flags) {
+  const userConfig = loadUserConfig();
+  const { adapters } = await loadAdapterRegistry(BUILTIN_ADAPTERS);
+  const supervisor = new RunSupervisor({ adapters, userConfig });
+
+  if (flags.run) {
+    const res = await supervisor.cleanupRunSessions(String(flags.run));
+    console.log(`Cleaned ${res.cleanedCount} temporary session(s) for run ${res.runId}.`);
+    return;
+  }
+
+  const completed = listRuns(50).filter((r) => TERMINAL_RUN_STATES.has(r.status));
+  let total = 0;
+  for (const r of completed) {
+    const res = await supervisor.cleanupRunSessions(r.runId).catch(() => ({ cleanedCount: 0 }));
+    total += res.cleanedCount || 0;
+  }
+  console.log(`Swept ${completed.length} completed run(s); deleted ${total} temporary CLI session(s).`);
+}
+
 function printHelp() {
   console.log(`
 Local Agent Flow — Zero-API-key DAG orchestrator for local AI coding agents
@@ -267,7 +288,8 @@ Usage:
   agent-flow ui [--port 4789] [--no-open]   Start the Visual Flow Studio (127.0.0.1)
   agent-flow doctor                         Inspect Node, adapters, and flows
   agent-flow run <flow> --project <dir> --task "<prompt>"
-  agent-flow mcp [--host codex|antigravity] Start universal 4-tool stdio MCP server
+  agent-flow clean [--run <runId>]          Delete temporary one-shot CLI chats from completed runs
+  agent-flow mcp [--host codex|antigravity] Start universal stdio MCP server
   agent-flow install [--codex] [--antigravity]
   agent-flow uninstall
 `);
@@ -286,6 +308,7 @@ async function main() {
   if (cmd === "ui") return await cmdUi(flags);
   if (cmd === "mcp") return await startMcpServer({ hostLabel: flags.host || "mcp" });
   if (cmd === "run") return await cmdRun(positional, flags);
+  if (cmd === "clean") return await cmdClean(flags);
   if (cmd === "install") return cmdInstall(flags);
   if (cmd === "uninstall") return cmdUninstall();
 

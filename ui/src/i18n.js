@@ -53,6 +53,12 @@ export const DICT = {
     originLabel: "Origin",
     callbackLabel: "Callback",
     wiredTo: "Links",
+    cleanOnSuccess: "🧹 Clean on success",
+    cleanAlways: "🧹 Clean always",
+    cleanKeep: "📌 Keep chats",
+    cleanNowBtn: "🧹 Clean temp chats",
+    cleanedBadge: "cleaned",
+    cleanedToast: "Temporary chats cleaned",
   },
   vi: {
     brand: "Local Agent Flow",
@@ -108,6 +114,12 @@ export const DICT = {
     originLabel: "Nguồn gọi",
     callbackLabel: "Trả về",
     wiredTo: "Nối luồng",
+    cleanOnSuccess: "🧹 Xong là xóa chat tạm",
+    cleanAlways: "🧹 Luôn xóa chat tạm",
+    cleanKeep: "📌 Giữ lại chat",
+    cleanNowBtn: "🧹 Dọn chat tạm",
+    cleanedBadge: "đã xóa tạm",
+    cleanedToast: "Đã dọn sạch các chat tạm",
   },
 };
 

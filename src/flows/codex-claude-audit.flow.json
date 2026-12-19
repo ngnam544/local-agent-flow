@@ -5,7 +5,8 @@
   "description": "Zero-agy starter flow: Codex writes a read-only spec, Claude Code implements it, and Codex resumes the same thread to audit the git diff.",
   "defaults": {
     "timeoutSeconds": 0,
-    "globalPromptBudgetChars": 24000
+    "globalPromptBudgetChars": 24000,
+    "cleanupSessions": "on_success"
   },
   "nodes": [
     {

@@ -52,6 +52,7 @@ function FlowStudioInner() {
   const [flows, setFlows] = useState([]);
   const [selectedFlowId, setSelectedFlowId] = useState("");
   const [draftFlowName, setDraftFlowName] = useState("");
+  const [draftCleanupPolicy, setDraftCleanupPolicy] = useState("on_success");
   const [isDirty, setIsDirty] = useState(false);
 
   const [runs, setRuns] = useState([]);
@@ -144,6 +145,7 @@ function FlowStudioInner() {
     hydratedEditKeyRef.current = editKey;
 
     setDraftFlowName(currentFlow.name || currentFlow.id);
+    setDraftCleanupPolicy(currentFlow.defaults?.cleanupSessions || "on_success");
     setIsDirty(false);
 
     const rfNodes = (currentFlow.nodes || []).map((n) => {
@@ -234,6 +236,7 @@ function FlowStudioInner() {
           liveActivity: liveNode?.currentActivity || null,
           liveSessionId: liveNode?.sessionId || null,
           liveSessionSource: liveNode?.sessionSource || null,
+          liveSessionCleaned: Boolean(liveNode?.sessionCleaned),
           effectiveModel: liveNode?.effectiveModel || null,
           liveSeconds,
         },
@@ -403,7 +406,10 @@ function FlowStudioInner() {
       id: base.id,
       name: finalName,
       description: base.description || "",
-      defaults: base.defaults || { timeoutSeconds: 0, globalPromptBudgetChars: 24000 },
+      defaults: {
+        ...(base.defaults || { timeoutSeconds: 0, globalPromptBudgetChars: 24000 }),
+        cleanupSessions: draftCleanupPolicy || "on_success",
+      },
       nodes: nodes.map((n) => ({
         id: n.id,
         adapter: n.data.adapter,
@@ -424,7 +430,7 @@ function FlowStudioInner() {
         target: e.target,
       })),
     };
-  }, [currentFlow, draftFlowName, nodes, edges]);
+  }, [currentFlow, draftFlowName, draftCleanupPolicy, nodes, edges]);
 
   const handleSaveFlow = async () => {
     try {
@@ -459,6 +465,7 @@ function FlowStudioInner() {
     setFlows((prev) => [blank, ...prev]);
     setSelectedFlowId(id);
     setDraftFlowName(name);
+    setDraftCleanupPolicy("on_success");
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
@@ -532,6 +539,18 @@ function FlowStudioInner() {
     try {
       await apiFetch(`/api/runs/${encodeURIComponent(activeRunId)}/stop`, { method: "POST" });
       notify(t.stoppedToast);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleCleanRunChats = async () => {
+    if (!activeRunId) return;
+    try {
+      const res = await apiFetch(`/api/runs/${encodeURIComponent(activeRunId)}/clean`, { method: "POST" });
+      const refreshed = await apiFetch(`/api/runs/${encodeURIComponent(activeRunId)}`);
+      setActiveRun(refreshed.run);
+      notify(`${t.cleanedToast} (${res.cleanedCount || 0})`);
     } catch (err) {
       notify(err.message);
     }
@@ -638,6 +657,13 @@ function FlowStudioInner() {
 
   const liveNodeState = activeRun && selectedNodeId ? activeRun.nodes?.[selectedNodeId] : null;
   const canDeleteFlow = !activeRunId && currentFlow && currentFlow._scope !== "builtin";
+  const hasUncleanedNewSessions = Boolean(
+    activeRun &&
+      !isRunActive &&
+      Object.values(activeRun.nodes || {}).some(
+        (ns) => ns.sessionSource === "new" && ns.sessionId && !ns.sessionCleaned
+      )
+  );
 
   return (
     <div className="shell">
@@ -665,16 +691,30 @@ function FlowStudioInner() {
             ))}
           </select>
           {!activeRunId && (
-            <input
-              className="flow-name-input"
-              placeholder={t.flowNamePlaceholder}
-              value={draftFlowName}
-              onChange={(e) => {
-                setDraftFlowName(e.target.value);
-                setIsDirty(true);
-              }}
-              title="Flow Name"
-            />
+            <>
+              <input
+                className="flow-name-input"
+                placeholder={t.flowNamePlaceholder}
+                value={draftFlowName}
+                onChange={(e) => {
+                  setDraftFlowName(e.target.value);
+                  setIsDirty(true);
+                }}
+                title="Flow Name"
+              />
+              <select
+                value={draftCleanupPolicy}
+                onChange={(e) => {
+                  setDraftCleanupPolicy(e.target.value);
+                  setIsDirty(true);
+                }}
+                title="Auto-delete temporary one-shot CLI chats after run"
+              >
+                <option value="on_success">{t.cleanOnSuccess}</option>
+                <option value="always">{t.cleanAlways}</option>
+                <option value="keep">{t.cleanKeep}</option>
+              </select>
+            </>
           )}
           <button onClick={handleNewFlow}>+ {t.newFlow}</button>
           {!activeRunId && (
@@ -839,8 +879,16 @@ function FlowStudioInner() {
                       : ""}
                   </span>
                 )}
+                {activeRun.cleanup?.state === "done" && (
+                  <span className="tag tag-ro">
+                    🧹 {activeRun.cleanup.cleanedCount || 0} {t.cleanedBadge}
+                  </span>
+                )}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
+                {hasUncleanedNewSessions && (
+                  <button onClick={handleCleanRunChats}>{t.cleanNowBtn}</button>
+                )}
                 {isRunActive && (
                   <button className="danger" onClick={handleStopRun}>
                     🛑 {t.stop}
@@ -1040,7 +1088,9 @@ function FlowStudioInner() {
                 {liveNodeState?.sessionId && (
                   <div className="field">
                     <label>
-                      🧵 Conversation ID {liveNodeState.sessionSource ? `(${liveNodeState.sessionSource})` : ""}
+                      {liveNodeState.sessionCleaned ? "🧹" : "🧵"} Conversation ID{" "}
+                      {liveNodeState.sessionSource ? `(${liveNodeState.sessionSource})` : ""}
+                      {liveNodeState.sessionCleaned ? ` · ${t.cleanedBadge}` : ""}
                     </label>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                       <input

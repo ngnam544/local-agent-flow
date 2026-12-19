@@ -12,6 +12,7 @@ Use this skill whenever the user asks you to delegate work to another local AI a
 - `flow_run({ flow_id, project_path, input, origin_host?, origin_thread_id?, node_overrides? })` — persist and dispatch a flow asynchronously.
 - `flow_status({ run_id? })` — inspect a specific run (including every node's `sessionId`, `reportFile`, `git`, and `callback.state`) or list the 10 most recent runs.
 - `flow_stop({ run_id, reason? })` — request verified process-tree cancellation.
+- `flow_clean({ run_id? })` — delete temporary flow-spawned CLI chats on demand (note: flows with `cleanupSessions: "on_success"` already auto-clean temporary chats right when the run succeeds, while never touching pinned chats or `origin_thread_id`).
 
 ## Hard Rules (MUST FOLLOW)
 

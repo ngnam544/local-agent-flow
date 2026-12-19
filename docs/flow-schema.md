@@ -10,6 +10,7 @@ Workflows are strict, acyclic DAGs stored in `~/.local-agent-flow/flows/` (user-
 - `defaults`:
   - `timeoutSeconds`: `0` (unlimited, default) or positive integer
   - `globalPromptBudgetChars`: total character budget across all interpolated upstream outputs (default `24000`)
+  - `cleanupSessions`: `"on_success"` (default — automatically deletes flow-spawned temporary CLI conversations once the entire flow succeeds, preserving pinned user chats and local `report.md` files), `"always"`, or `"keep"`
 - `nodes[]`:
   - `id`, `adapter`, `label`, `role`, `access` (`"read-only"` | `"write"`)
   - `model` (optional), `preset` (for `preset-cmd` adapter)

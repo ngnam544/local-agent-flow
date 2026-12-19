@@ -1,10 +1,14 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { probeBinaryVersion, resolveAgyBinary } from "../core/binaries.mjs";
 import { truncateText } from "../core/paths.mjs";
 import { spawnManagedProcess } from "../core/process.mjs";
+
+const execFileAsync = promisify(execFile);
+const SAFE_CONV_ID_RE = /^[A-Za-z0-9._-]{4,128}$/;
 
 let cachedModels = null;
 let cachedModelsAt = 0;
@@ -87,6 +91,7 @@ export default {
     streaming: "ndjson",
     cancellation: "process-tree",
     resume: true,
+    cleanup: true,
   },
 
   async detect(ctx = {}) {
@@ -248,5 +253,21 @@ export default {
       result,
       cancel: (reason) => handle.cancel(reason),
     };
+  },
+
+  async cleanupSession({ sessionId, userConfig } = {}) {
+    const cleanId = String(sessionId || "").trim();
+    if (!cleanId || !SAFE_CONV_ID_RE.test(cleanId)) {
+      return { cleaned: false, method: "skip_invalid_id" };
+    }
+    const agyBin = resolveAgyBinary(userConfig?.binaries);
+    if (!agyBin) {
+      return { cleaned: false, method: "agy_conversations_clean", error: "agy binary not found" };
+    }
+    await execFileAsync(agyBin, ["conversations", "clean", "--yes", cleanId], {
+      timeout: 15000,
+      windowsHide: true,
+    });
+    return { cleaned: true, method: "agy_conversations_clean" };
   },
 };

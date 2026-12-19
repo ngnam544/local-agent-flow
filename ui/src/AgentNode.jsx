@@ -50,8 +50,11 @@ export default function AgentNode({ data, selected }) {
           </span>
         )}
         {data.liveSessionId ? (
-          <span className="tag tag-model" title={`Conversation: ${data.liveSessionId}`}>
-            🧵 {String(data.liveSessionId).slice(0, 8)}
+          <span
+            className="tag tag-model"
+            title={`Conversation: ${data.liveSessionId}${data.liveSessionCleaned ? " (auto-cleaned)" : ""}`}
+          >
+            {data.liveSessionCleaned ? "🧹" : "🧵"} {String(data.liveSessionId).slice(0, 8)}
           </span>
         ) : data.sessionId ? (
           <span className="tag tag-model" title={`Pinned conversation: ${data.sessionId}`}>

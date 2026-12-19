@@ -19,6 +19,7 @@ export default {
     streaming: "ndjson",
     cancellation: "process-tree",
     resume: true,
+    cleanup: true,
   },
 
   async detect(ctx = {}) {
@@ -54,6 +55,7 @@ export default {
       };
     }
 
+    const useNoPersist = Boolean(!ctx.sessionId && (ctx.noPersist || ctx.ephemeral));
     const permissionMode = ctx.access === "read-only" ? "plan" : "acceptEdits";
     const args = [
       "-p",
@@ -64,6 +66,7 @@ export default {
       "--permission-mode",
       permissionMode,
     ];
+    if (useNoPersist) args.push("--no-session-persistence");
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     if (ctx.model) args.push("--model", ctx.model);
 
@@ -146,6 +149,7 @@ export default {
         output: (finalResultText ?? streamedText).trim(),
         artifactPaths: [],
         sessionId,
+        ephemeral: useNoPersist,
         effectiveModel,
         usage,
         error:
@@ -159,5 +163,12 @@ export default {
       result,
       cancel: (reason) => handle.cancel(reason),
     };
+  },
+
+  async cleanupSession({ ephemeral } = {}) {
+    if (ephemeral) {
+      return { cleaned: true, method: "claude_no_session_persistence" };
+    }
+    return { cleaned: false, method: "unsupported_post_hoc" };
   },
 };

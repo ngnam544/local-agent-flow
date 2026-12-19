@@ -606,4 +606,93 @@ describe("Codex v1 10-Point Acceptance Suite", () => {
     assert.equal(saved.flow.nodes[0].sessionId, "sess-111");
     assert.equal(saved.flow.nodes[1].reuseSessionFrom, "n1");
   });
+
+  test("13. Auto-cleanup deletes only fresh flow-spawned sessions on SUCCEEDED and NEVER deletes pinned or origin threads", async () => {
+    const ws = path.join(tmpRoot, "ws-auto-clean");
+    fs.mkdirSync(ws, { recursive: true });
+
+    const cleanedIds = [];
+    let counter = 0;
+    const cleanableAdapter = {
+      ...makeMockAdapter("clean-cli", {
+        behavior: (ctx, emit) => {
+          const sid = ctx.sessionId || `fresh-sess-${++counter}`;
+          emit({ type: "init", sessionId: sid, cwd: ctx.projectPath });
+          const fail = ctx.prompt.includes("FORCE_FAIL") && ctx.nodeId === "audit";
+          return {
+            result: Promise.resolve({
+              status: fail ? "ERROR" : "SUCCESS",
+              exitCode: fail ? 1 : 0,
+              output: `done ${ctx.nodeId}`,
+              sessionId: sid,
+              error: fail ? "simulated audit failure" : null,
+            }),
+            cancel: async () => ({ confirmed: true }),
+          };
+        },
+      }),
+      async cleanupSession({ sessionId }) {
+        cleanedIds.push(sessionId);
+        return { cleaned: true, method: "mock_delete" };
+      },
+    };
+
+    const sup = new RunSupervisor({ adapters: new Map([["clean-cli", cleanableAdapter]]) });
+    const flow = {
+      schemaVersion: 1,
+      id: "auto-clean-flow",
+      defaults: { cleanupSessions: "on_success" },
+      nodes: [
+        { id: "spec", adapter: "clean-cli", access: "read-only", promptTemplate: "{{input}}" },
+        {
+          id: "pinned_worker",
+          adapter: "clean-cli",
+          access: "read-only",
+          sessionId: "user-pinned-session-keep-me",
+          promptTemplate: "{{prev.output}}",
+        },
+        {
+          id: "audit",
+          adapter: "clean-cli",
+          access: "read-only",
+          reuseSessionFrom: "spec",
+          promptTemplate: "{{input}} :: {{nodes.spec.output}} / {{nodes.pinned_worker.output}}",
+        },
+      ],
+      edges: [
+        { id: "e1", source: "spec", target: "pinned_worker" },
+        { id: "e2", source: "pinned_worker", target: "audit" },
+      ],
+    };
+
+    // 1) SUCCEEDED run -> auto-cleans fresh-sess-1 ONCE, NEVER touches pinned or origin
+    const okState = await sup.dispatchRun({
+      flow,
+      projectPath: ws,
+      input: "normal task",
+      origin: { host: "codex", threadId: "origin-main-thread-keep-me" },
+      wait: true,
+    });
+    assert.equal(okState.status, "SUCCEEDED");
+    assert.deepEqual(cleanedIds, ["fresh-sess-1"]);
+    assert.equal(okState.nodes.spec.sessionCleaned, true);
+    assert.equal(okState.nodes.audit.sessionCleaned, true);
+    assert.equal(okState.nodes.pinned_worker.sessionCleaned, false);
+
+    // 2) FAILED run under on_success -> keeps session for debugging until manual cleanupRunSessions()
+    cleanedIds.length = 0;
+    const failState = await sup.dispatchRun({
+      flow,
+      projectPath: ws,
+      input: "FORCE_FAIL",
+      wait: true,
+    });
+    assert.equal(failState.status, "FAILED");
+    assert.deepEqual(cleanedIds, []);
+    assert.equal(failState.cleanup.state, "kept");
+
+    const manualClean = await sup.cleanupRunSessions(failState.runId);
+    assert.equal(manualClean.cleanedCount, 1);
+    assert.deepEqual(cleanedIds, ["fresh-sess-2"]);
+  });
 });

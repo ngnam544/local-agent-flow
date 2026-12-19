@@ -52,6 +52,7 @@ The bundled [src/templates/SKILL.md](../src/templates/SKILL.md) enforces four ru
 | `flow_run` | Durably dispatch a DAG asynchronously (returns immediately) | `flow_id`, `project_path`, `input`, `origin_host?`, `origin_thread_id?`, `node_overrides?` |
 | `flow_status` | Read live/final run state, every node's `sessionId`, `reportFile`, `git` diff, and `callback.state` | `run_id?` (omit for 10 most recent runs) |
 | `flow_stop` | Verified process-tree cancellation (`CANCELLING → CANCELLED`) | `run_id`, `reason?` |
+| `flow_clean` | Delete temporary flow-spawned CLI chats on demand (auto-runs by default on `SUCCEEDED`) | `run_id?` (omit to sweep recent completed runs) |
 
 ### Example `flow_run` Call (Codex Delegating to Antigravity + Self Audit)
 
