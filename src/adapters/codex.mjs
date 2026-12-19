@@ -197,11 +197,21 @@ export default {
     if (!codexBin) {
       return { cleaned: false, method: "codex_delete", error: "codex binary not found" };
     }
-    await execFileAsync(codexBin, ["delete", "--force", String(sessionId).trim()], {
-      cwd: projectPath && fs.existsSync(projectPath) ? projectPath : os.homedir(),
-      timeout: 15000,
-      windowsHide: true,
-    });
-    return { cleaned: true, method: "codex_delete" };
+    const cwd = projectPath && fs.existsSync(projectPath) ? projectPath : os.homedir();
+    try {
+      await execFileAsync(codexBin, ["delete", "--force", String(sessionId).trim()], {
+        cwd,
+        timeout: 15000,
+        windowsHide: true,
+      });
+      return { cleaned: true, method: "codex_delete" };
+    } catch {
+      await execFileAsync(codexBin, ["archive", String(sessionId).trim()], {
+        cwd,
+        timeout: 15000,
+        windowsHide: true,
+      });
+      return { cleaned: true, method: "codex_archive" };
+    }
   },
 };

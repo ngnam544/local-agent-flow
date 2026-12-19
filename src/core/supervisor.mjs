@@ -600,7 +600,7 @@ export class RunSupervisor {
       const cleanupPolicy =
         flow.defaults?.cleanupSessions || this.userConfig.cleanupSessions || "on_success";
       const isReusedDownstream = flow.nodes.some((other) => other.reuseSessionFrom === node.id);
-      const useEphemeral = !effectiveSessionId && !isReusedDownstream && cleanupPolicy === "always";
+      const useEphemeral = !effectiveSessionId && !isReusedDownstream && cleanupPolicy !== "keep";
       const useNoPersist = !effectiveSessionId && !isReusedDownstream && cleanupPolicy !== "keep";
 
       const handle = adapter.start(
